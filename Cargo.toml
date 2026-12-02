@@ -1,0 +1,19 @@
+[package]
+name = "rtop"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "rtop"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+color-eyre = "0.6"
+crossterm = "0.28"
+ratatui = "0.30"
+sysinfo = "0.40"
+
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+ar = "x86_64-w64-mingw32-ar"
