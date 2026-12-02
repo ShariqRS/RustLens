@@ -17,12 +17,19 @@ pub enum InputMode {
     ConfirmKill { pid: u32 },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    Normal,
+    Graph,
+}
+
 pub struct App {
     pub theme: Theme,
     pub interval_ms: Arc<AtomicU64>,
     pub command_tx: Sender<Command>,
     pub should_quit: bool,
     pub frozen: bool,
+    pub view_mode: ViewMode,
     pub snapshot: Option<Snapshot>,
     pub cpu_history: RingBuf<f64>,
     pub mem_history: RingBuf<f64>,
@@ -46,6 +53,7 @@ impl App {
             command_tx,
             should_quit: false,
             frozen: false,
+            view_mode: ViewMode::Normal,
             snapshot: None,
             cpu_history: RingBuf::new(HISTORY_LEN),
             mem_history: RingBuf::new(HISTORY_LEN),
@@ -182,6 +190,16 @@ impl App {
     fn handle_normal_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Char('g') => {
+                self.view_mode = match self.view_mode {
+                    ViewMode::Normal => ViewMode::Graph,
+                    ViewMode::Graph => ViewMode::Normal,
+                };
+                self.status_msg = Some(match self.view_mode {
+                    ViewMode::Normal => "Switched to normal table view".to_string(),
+                    ViewMode::Graph => "Switched to graphical view".to_string(),
+                });
+            }
             KeyCode::Char('p') => {
                 self.frozen = !self.frozen;
                 self.status_msg = Some(if self.frozen {

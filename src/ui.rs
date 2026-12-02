@@ -2,33 +2,55 @@ use std::sync::atomic::Ordering;
 
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
+use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Borders, Cell, Clear, Gauge, Paragraph, Row, Sparkline, Table,
+    Axis, Bar, BarChart, BarGroup, Block, BorderType, Borders, Cell, Chart, Clear, Dataset,
+    Gauge, GraphType, Paragraph, Row, Sparkline, Table,
 };
 use ratatui::Frame;
 
-use crate::app::{App, InputMode};
+use crate::app::{App, InputMode, ViewMode};
 use crate::util;
 
 pub fn render(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     frame.render_widget(Block::new().style(app.theme.base()), area);
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(3),
-            Constraint::Length(8),
-            Constraint::Min(10),
-            Constraint::Length(3),
-        ])
-        .split(area);
+    match app.view_mode {
+        ViewMode::Normal => {
+            let chunks = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Length(3),
+                    Constraint::Length(8),
+                    Constraint::Min(10),
+                    Constraint::Length(3),
+                ])
+                .split(area);
 
-    render_header(frame, app, chunks[0]);
-    render_metrics(frame, app, chunks[1]);
-    render_processes(frame, app, chunks[2]);
-    render_footer(frame, app, chunks[3]);
+            render_header(frame, app, chunks[0]);
+            render_metrics(frame, app, chunks[1]);
+            render_processes(frame, app, chunks[2]);
+            render_footer(frame, app, chunks[3]);
+        }
+        ViewMode::Graph => {
+            let chunks = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Length(3),
+                    Constraint::Percentage(55),
+                    Constraint::Min(8),
+                    Constraint::Length(3),
+                ])
+                .split(area);
+
+            render_header(frame, app, chunks[0]);
+            render_graph_charts(frame, app, chunks[1]);
+            render_top_cpu_bars(frame, app, chunks[2]);
+            render_footer(frame, app, chunks[3]);
+        }
+    }
 
     if let InputMode::ConfirmKill { pid } = app.mode {
         render_kill_popup(frame, app, pid, area);
@@ -43,16 +65,179 @@ fn rounded_block<'a>(title: Line<'a>, border_style: Style) -> Block<'a> {
         .title(title)
 }
 
+fn history_points(values: &[f64]) -> Vec<(f64, f64)> {
+    if values.is_empty() {
+        return vec![(0.0, 0.0)];
+    }
+    values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (i as f64, v.clamp(0.0, 100.0)))
+        .collect()
+}
+
+fn render_graph_charts(frame: &mut Frame, app: &App, area: Rect) {
+    let cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+        .split(area);
+
+    let cpu_samples = app.cpu_history.to_vec();
+    let mem_samples = app.mem_history.to_vec();
+
+    let cpu_points = history_points(&cpu_samples);
+    let mem_points = history_points(&mem_samples);
+
+    let cpu_cur = cpu_samples.last().copied().unwrap_or(0.0) as f32;
+    let mem_cur = mem_samples.last().copied().unwrap_or(0.0) as f32;
+
+    let cpu_color = app.theme.usage_color(cpu_cur);
+    let mem_color = app.theme.usage_color(mem_cur);
+
+    let x_max = cpu_points
+        .len()
+        .max(mem_points.len())
+        .saturating_sub(1)
+        .max(1) as f64;
+    let x_mid = x_max / 2.0;
+
+    let cpu_dataset = Dataset::default()
+        .name("CPU %")
+        .marker(Marker::Braille)
+        .graph_type(GraphType::Line)
+        .style(Style::default().fg(cpu_color))
+        .data(&cpu_points);
+
+    let cpu_chart = Chart::new(vec![cpu_dataset])
+        .block(rounded_block(
+            Line::from(vec![
+                Span::styled(
+                    " CPU Braille Graph ",
+                    Style::default().fg(cpu_color).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(format!("({cpu_cur:.1}%) ")),
+            ]),
+            app.theme.border_style(),
+        ))
+        .x_axis(
+            Axis::default()
+                .title(Span::styled("Samples", app.theme.dim_style()))
+                .style(app.theme.dim_style())
+                .bounds([0.0, x_max])
+                .labels([
+                    Span::raw("older"),
+                    Span::raw(format!("{}", x_mid.round() as usize)),
+                    Span::raw("now"),
+                ]),
+        )
+        .y_axis(
+            Axis::default()
+                .title(Span::styled("%", app.theme.dim_style()))
+                .style(app.theme.dim_style())
+                .bounds([0.0, 100.0])
+                .labels([Span::raw("0"), Span::raw("50"), Span::raw("100")]),
+        );
+
+    let mem_dataset = Dataset::default()
+        .name("Memory %")
+        .marker(Marker::Braille)
+        .graph_type(GraphType::Line)
+        .style(Style::default().fg(mem_color))
+        .data(&mem_points);
+
+    let mem_chart = Chart::new(vec![mem_dataset])
+        .block(rounded_block(
+            Line::from(vec![
+                Span::styled(
+                    " Memory Braille Graph ",
+                    Style::default().fg(mem_color).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(format!("({mem_cur:.1}%) ")),
+            ]),
+            app.theme.border_style(),
+        ))
+        .x_axis(
+            Axis::default()
+                .title(Span::styled("Samples", app.theme.dim_style()))
+                .style(app.theme.dim_style())
+                .bounds([0.0, x_max])
+                .labels([
+                    Span::raw("older"),
+                    Span::raw(format!("{}", x_mid.round() as usize)),
+                    Span::raw("now"),
+                ]),
+        )
+        .y_axis(
+            Axis::default()
+                .title(Span::styled("%", app.theme.dim_style()))
+                .style(app.theme.dim_style())
+                .bounds([0.0, 100.0])
+                .labels([Span::raw("0"), Span::raw("50"), Span::raw("100")]),
+        );
+
+    frame.render_widget(cpu_chart, cols[0]);
+    frame.render_widget(mem_chart, cols[1]);
+}
+
+fn render_top_cpu_bars(frame: &mut Frame, app: &App, area: Rect) {
+    let mut procs = app
+        .snapshot
+        .as_ref()
+        .map(|s| s.processes.clone())
+        .unwrap_or_default();
+    procs.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
+
+    let bars: Vec<Bar> = procs
+        .into_iter()
+        .take(5)
+        .map(|p| {
+            let val = p.cpu.clamp(0.0, 100.0).round() as u64;
+            let color = app.theme.usage_color(p.cpu);
+            let label = format!("{} ({})", util::truncate(&p.name, 16), p.pid);
+            Bar::default()
+                .label(Line::from(label))
+                .value(val)
+                .text_value(format!("{:.1}%", p.cpu))
+                .style(Style::default().fg(color))
+                .value_style(Style::default().fg(color).add_modifier(Modifier::BOLD))
+        })
+        .collect();
+
+    let group = BarGroup::default().bars(&bars);
+
+    let chart = BarChart::default()
+        .block(rounded_block(
+            Line::from(Span::styled(
+                " Top CPU Consumers ",
+                app.theme.accent_style().add_modifier(Modifier::BOLD),
+            )),
+            app.theme.border_style(),
+        ))
+        .direction(Direction::Horizontal)
+        .bar_width(1)
+        .bar_gap(0)
+        .max(100)
+        .data(group);
+
+    frame.render_widget(chart, area);
+}
+
 fn render_header(frame: &mut Frame, app: &App, area: Rect) {
     let interval = app.interval_ms.load(Ordering::Relaxed);
     let sort_dir = if app.sort_desc { "DESC" } else { "ASC" };
 
-    let mut spans = vec![
-        Span::styled(
-            " rtop ",
+    let mut spans = vec![Span::styled(
+        " rtop ",
+        app.theme.accent_style().add_modifier(Modifier::BOLD),
+    )];
+
+    if app.view_mode == ViewMode::Graph {
+        spans.push(Span::styled(
+            " GRAPH ",
             app.theme.accent_style().add_modifier(Modifier::BOLD),
-        ),
-    ];
+        ));
+        spans.push(Span::raw(" "));
+    }
 
     if app.frozen {
         spans.push(Span::styled(
@@ -337,6 +522,15 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             spans.extend(key_hint(
                 "p",
                 if app.frozen { "unfreeze" } else { "freeze" },
+                app,
+            ));
+            spans.extend(key_hint(
+                "g",
+                if app.view_mode == ViewMode::Graph {
+                    "table"
+                } else {
+                    "graph"
+                },
                 app,
             ));
             spans.extend(key_hint("Del", "kill", app));
