@@ -46,19 +46,22 @@ impl Collector {
         };
 
         let core_count = cpu_cores.len().max(1) as f32;
-        let mut processes: Vec<ProcessInfo> = self
-            .sys
-            .processes()
-            .iter()
-            .map(|(pid, proc_)| ProcessInfo {
+        let mut processes: Vec<ProcessInfo> = Vec::new();
+        for (pid, proc_) in self.sys.processes() {
+            // Skip OS threads so rows represent processes rather than shared-memory worker threads
+            if proc_.thread_kind().is_some() {
+                continue;
+            }
+
+            processes.push(ProcessInfo {
                 pid: pid.as_u32(),
                 name: proc_.name().to_string_lossy().into_owned(),
                 cpu: (proc_.cpu_usage() / core_count).clamp(0.0, 100.0),
                 memory: proc_.memory(),
                 status: format!("{:?}", proc_.status()),
                 run_time: proc_.run_time(),
-            })
-            .collect();
+            });
+        }
 
         processes.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
 
