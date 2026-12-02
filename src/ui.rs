@@ -15,7 +15,6 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
     frame.render_widget(Block::new().style(app.theme.base()), area);
 
-    // Slimmer header/footer and compact telemetry cards give the process table more room
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -48,32 +47,58 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
     let interval = app.interval_ms.load(Ordering::Relaxed);
     let sort_dir = if app.sort_desc { "DESC" } else { "ASC" };
 
-    let line = match &app.snapshot {
-        Some(snap) => Line::from(vec![
-            Span::styled(" rtop ", app.theme.accent_style().add_modifier(Modifier::BOLD)),
-            Span::styled(format!(" {} ({}) ", snap.host, snap.os), app.theme.dim_style()),
-            Span::raw("│ "),
-            Span::raw(format!("Up {} ", util::format_duration(snap.uptime))),
-            Span::raw("│ "),
-            Span::raw(format!("{interval}ms ")),
-            Span::raw("│ "),
-            Span::styled(
+    let mut spans = vec![
+        Span::styled(
+            " rtop ",
+            app.theme.accent_style().add_modifier(Modifier::BOLD),
+        ),
+    ];
+
+    if app.frozen {
+        spans.push(Span::styled(
+            " FROZEN ",
+            Style::default()
+                .fg(app.theme.bad)
+                .add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::raw(" "));
+    }
+
+    match &app.snapshot {
+        Some(snap) => {
+            spans.push(Span::styled(
+                format!("{} ({}) ", snap.host, snap.os),
+                app.theme.dim_style(),
+            ));
+            spans.push(Span::raw("│ "));
+            spans.push(Span::raw(format!("Up {} ", util::format_duration(snap.uptime))));
+            spans.push(Span::raw("│ "));
+            spans.push(Span::raw(format!("{interval}ms ")));
+            spans.push(Span::raw("│ "));
+            spans.push(Span::styled(
                 format!("Sort: {} {sort_dir}", app.sort_key.label()),
                 app.theme.accent_style(),
-            ),
-        ]),
-        None => Line::from(vec![
-            Span::styled(" rtop ", app.theme.accent_style().add_modifier(Modifier::BOLD)),
-            Span::raw(format!("│ Sampling initial metrics... │ {interval}ms")),
-        ]),
+            ));
+        }
+        None => {
+            spans.push(Span::raw(format!(
+                "│ Sampling initial metrics... │ {interval}ms"
+            )));
+        }
+    }
+
+    let header_border = if app.frozen {
+        Style::default().fg(app.theme.bad)
+    } else {
+        app.theme.border_style()
     };
 
     let block = rounded_block(
         Line::from(Span::styled(" System ", app.theme.dim_style())),
-        app.theme.border_style(),
+        header_border,
     );
 
-    frame.render_widget(Paragraph::new(line).block(block), area);
+    frame.render_widget(Paragraph::new(Line::from(spans)).block(block), area);
 }
 
 fn render_metrics(frame: &mut Frame, app: &App, area: Rect) {
@@ -99,7 +124,6 @@ fn render_metrics(frame: &mut Frame, app: &App, area: Rect) {
         None => (0.0, String::new(), 0.0, "0 B / 0 B".to_string()),
     };
 
-    // CPU column: gauge + history sparkline
     let cpu_rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(3), Constraint::Min(3)])
@@ -110,7 +134,10 @@ fn render_metrics(frame: &mut Frame, app: &App, area: Rect) {
     let cpu_gauge = Gauge::default()
         .block(rounded_block(
             Line::from(vec![
-                Span::styled(" CPU ", Style::default().fg(cpu_color).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " CPU ",
+                    Style::default().fg(cpu_color).add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(format!("{cpu_pct:.1}% ")),
                 Span::styled(cores_preview, app.theme.dim_style()),
             ]),
@@ -137,7 +164,6 @@ fn render_metrics(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(cpu_gauge, cpu_rows[0]);
     frame.render_widget(cpu_spark, cpu_rows[1]);
 
-    // Memory column: gauge + history sparkline
     let mem_rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(3), Constraint::Min(3)])
@@ -210,20 +236,33 @@ fn render_processes(frame: &mut Frame, app: &mut App, area: Rect) {
         })
         .collect();
 
-    let title = if app.filter.trim().is_empty() {
-        Line::from(vec![
-            Span::styled(" Processes ", app.theme.accent_style().add_modifier(Modifier::BOLD)),
-            Span::styled(format!("({count}) "), app.theme.dim_style()),
-        ])
-    } else {
-        Line::from(vec![
-            Span::styled(" Processes ", app.theme.accent_style().add_modifier(Modifier::BOLD)),
-            Span::styled(format!("({count}) "), app.theme.dim_style()),
-            Span::styled(format!("[/{}] ", app.filter), app.theme.accent_style()),
-        ])
-    };
+    let mut title_spans = vec![
+        Span::styled(
+            " Processes ",
+            app.theme.accent_style().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!("({count}) "), app.theme.dim_style()),
+    ];
 
-    let border_style = if is_filtering {
+    if !app.filter.trim().is_empty() {
+        title_spans.push(Span::styled(
+            format!("[/{}] ", app.filter),
+            app.theme.accent_style(),
+        ));
+    }
+
+    if app.frozen {
+        title_spans.push(Span::styled(
+            "[FROZEN] ",
+            Style::default()
+                .fg(app.theme.bad)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+
+    let border_style = if app.frozen {
+        Style::default().fg(app.theme.bad)
+    } else if is_filtering {
         app.theme.accent_style()
     } else {
         app.theme.border_style()
@@ -241,7 +280,7 @@ fn render_processes(frame: &mut Frame, app: &mut App, area: Rect) {
         ],
     )
     .header(header)
-    .block(rounded_block(title, border_style))
+    .block(rounded_block(Line::from(title_spans), border_style))
     .row_highlight_style(
         Style::default()
             .bg(app.theme.highlight_bg)
@@ -254,7 +293,10 @@ fn render_processes(frame: &mut Frame, app: &mut App, area: Rect) {
 
 fn key_hint<'a>(key: &'a str, desc: &'a str, app: &App) -> Vec<Span<'a>> {
     vec![
-        Span::styled(format!(" {key} "), app.theme.accent_style().add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!(" {key} "),
+            app.theme.accent_style().add_modifier(Modifier::BOLD),
+        ),
         Span::styled(format!("{desc}  "), app.theme.dim_style()),
     ]
 }
@@ -263,9 +305,15 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     let (line, border_style) = match app.mode {
         InputMode::Filter => (
             Line::from(vec![
-                Span::styled(" / ", app.theme.accent_style().add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " / ",
+                    app.theme.accent_style().add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(format!(" {} ", app.filter)),
-                Span::styled("│ Enter/Esc: apply   Backspace: erase", app.theme.dim_style()),
+                Span::styled(
+                    "│ Enter/Esc: apply   Backspace: erase",
+                    app.theme.dim_style(),
+                ),
             ]),
             app.theme.accent_style(),
         ),
@@ -273,7 +321,9 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             Line::from(vec![
                 Span::styled(
                     format!(" KILL PID {pid} "),
-                    Style::default().fg(app.theme.bad).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(app.theme.bad)
+                        .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(" y: confirm   n/Esc: cancel", app.theme.dim_style()),
             ]),
@@ -284,6 +334,11 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
             spans.extend(key_hint("j/k", "move", app));
             spans.extend(key_hint("/", "filter", app));
             spans.extend(key_hint("s/S", "sort/dir", app));
+            spans.extend(key_hint(
+                "p",
+                if app.frozen { "unfreeze" } else { "freeze" },
+                app,
+            ));
             spans.extend(key_hint("Del", "kill", app));
             spans.extend(key_hint("r", "refresh", app));
             spans.extend(key_hint("+/-", "rate", app));
@@ -315,7 +370,9 @@ fn render_kill_popup(frame: &mut Frame, app: &App, pid: u32, area: Rect) {
         .map(|p| p.name)
         .unwrap_or_else(|| "process".to_string());
 
-    let bad_style = Style::default().fg(app.theme.bad).add_modifier(Modifier::BOLD);
+    let bad_style = Style::default()
+        .fg(app.theme.bad)
+        .add_modifier(Modifier::BOLD);
 
     let lines = vec![
         Line::from(""),

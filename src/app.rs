@@ -22,6 +22,7 @@ pub struct App {
     pub interval_ms: Arc<AtomicU64>,
     pub command_tx: Sender<Command>,
     pub should_quit: bool,
+    pub frozen: bool,
     pub snapshot: Option<Snapshot>,
     pub cpu_history: RingBuf<f64>,
     pub mem_history: RingBuf<f64>,
@@ -30,6 +31,7 @@ pub struct App {
     pub filter: String,
     pub mode: InputMode,
     pub table_state: TableState,
+    pub selected_pid: Option<u32>,
     pub status_msg: Option<String>,
 }
 
@@ -43,6 +45,7 @@ impl App {
             interval_ms,
             command_tx,
             should_quit: false,
+            frozen: false,
             snapshot: None,
             cpu_history: RingBuf::new(HISTORY_LEN),
             mem_history: RingBuf::new(HISTORY_LEN),
@@ -51,6 +54,7 @@ impl App {
             filter: String::new(),
             mode: InputMode::Normal,
             table_state,
+            selected_pid: None,
             status_msg: None,
         }
     }
@@ -58,10 +62,13 @@ impl App {
     pub fn handle_event(&mut self, event: Event) {
         match event {
             Event::Snapshot(snap) => {
+                if self.frozen {
+                    return;
+                }
                 self.cpu_history.push(f64::from(snap.cpu_total));
                 self.mem_history.push(f64::from(snap.mem_percent()));
                 self.snapshot = Some(snap);
-                self.clamp_selection();
+                self.sync_selection();
             }
             Event::Status(msg) => {
                 self.status_msg = Some(msg);
@@ -108,6 +115,11 @@ impl App {
 
     pub fn selected_process(&self) -> Option<ProcessInfo> {
         let list = self.visible_processes();
+        if let Some(pid) = self.selected_pid {
+            if let Some(found) = list.iter().find(|p| p.pid == pid) {
+                return Some(found.clone());
+            }
+        }
         let idx = self.table_state.selected()?;
         list.get(idx).cloned()
     }
@@ -129,15 +141,15 @@ impl App {
         match key.code {
             KeyCode::Esc | KeyCode::Enter => {
                 self.mode = InputMode::Normal;
-                self.clamp_selection();
+                self.sync_selection();
             }
             KeyCode::Backspace => {
                 self.filter.pop();
-                self.clamp_selection();
+                self.sync_selection();
             }
             KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.filter.push(c);
-                self.clamp_selection();
+                self.sync_selection();
             }
             _ => {}
         }
@@ -146,7 +158,17 @@ impl App {
     fn handle_confirm_kill_key(&mut self, key: KeyEvent, pid: u32) {
         match key.code {
             KeyCode::Char('y') | KeyCode::Char('Y') => {
-                let _ = self.command_tx.send(Command::Kill(pid));
+                let still_exists = self
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.processes.iter().any(|p| p.pid == pid))
+                    .unwrap_or(false);
+
+                if !still_exists {
+                    self.status_msg = Some(format!("PID {pid} no longer exists"));
+                } else {
+                    let _ = self.command_tx.send(Command::Kill(pid));
+                }
                 self.mode = InputMode::Normal;
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
@@ -160,25 +182,37 @@ impl App {
     fn handle_normal_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Char('p') => {
+                self.frozen = !self.frozen;
+                self.status_msg = Some(if self.frozen {
+                    "Frozen process list & metrics".to_string()
+                } else {
+                    "Unfrozen live updates".to_string()
+                });
+                self.sync_selection();
+            }
             KeyCode::Char('/') => {
                 self.mode = InputMode::Filter;
             }
             KeyCode::Esc => {
                 if !self.filter.is_empty() {
                     self.filter.clear();
-                    self.clamp_selection();
+                    self.sync_selection();
                 }
             }
             KeyCode::Char('s') => {
                 self.sort_key = self.sort_key.next();
+                self.sync_selection();
                 self.status_msg = Some(format!("Sort by {}", self.sort_key.label()));
             }
             KeyCode::Char('S') => {
                 self.sort_desc = !self.sort_desc;
+                self.sync_selection();
                 let dir = if self.sort_desc { "desc" } else { "asc" };
                 self.status_msg = Some(format!("Sort order: {dir}"));
             }
             KeyCode::Char('r') => {
+                self.frozen = false;
                 let _ = self.command_tx.send(Command::RefreshNow);
                 self.status_msg = Some("Refreshing now...".to_string());
             }
@@ -200,36 +234,48 @@ impl App {
                 }
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                let len = self.visible_processes().len();
-                if len > 0 {
+                let list = self.visible_processes();
+                if !list.is_empty() {
                     let next = match self.table_state.selected() {
-                        Some(i) => (i + 1).min(len - 1),
+                        Some(i) => (i + 1).min(list.len() - 1),
                         None => 0,
                     };
                     self.table_state.select(Some(next));
+                    self.selected_pid = list.get(next).map(|p| p.pid);
                 }
             }
             KeyCode::Up | KeyCode::Char('k') => {
-                let len = self.visible_processes().len();
-                if len > 0 {
+                let list = self.visible_processes();
+                if !list.is_empty() {
                     let prev = match self.table_state.selected() {
                         Some(i) => i.saturating_sub(1),
                         None => 0,
                     };
                     self.table_state.select(Some(prev));
+                    self.selected_pid = list.get(prev).map(|p| p.pid);
                 }
             }
             _ => {}
         }
     }
 
-    fn clamp_selection(&mut self) {
-        let len = self.visible_processes().len();
-        if len == 0 {
+    fn sync_selection(&mut self) {
+        let list = self.visible_processes();
+        if list.is_empty() {
             self.table_state.select(None);
-        } else {
-            let current = self.table_state.selected().unwrap_or(0);
-            self.table_state.select(Some(current.min(len - 1)));
+            self.selected_pid = None;
+            return;
         }
+
+        if let Some(pid) = self.selected_pid {
+            if let Some(pos) = list.iter().position(|p| p.pid == pid) {
+                self.table_state.select(Some(pos));
+                return;
+            }
+        }
+
+        let current = self.table_state.selected().unwrap_or(0).min(list.len() - 1);
+        self.table_state.select(Some(current));
+        self.selected_pid = list.get(current).map(|p| p.pid);
     }
 }
