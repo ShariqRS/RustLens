@@ -11,6 +11,7 @@ use ratatui::widgets::{
 use ratatui::Frame;
 
 use crate::app::{App, InputMode, ViewMode};
+use crate::model::HogLevel;
 use crate::util;
 
 pub fn render(frame: &mut Frame, app: &mut App) {
@@ -63,6 +64,22 @@ fn rounded_block<'a>(title: Line<'a>, border_style: Style) -> Block<'a> {
         .border_type(BorderType::Rounded)
         .border_style(border_style)
         .title(title)
+}
+
+fn hog_style(level: HogLevel, app: &App) -> Option<Style> {
+    match level {
+        HogLevel::Normal => None,
+        HogLevel::Warning => Some(
+            Style::default()
+                .fg(app.theme.warn)
+                .add_modifier(Modifier::BOLD),
+        ),
+        HogLevel::Critical => Some(
+            Style::default()
+                .fg(app.theme.bad)
+                .add_modifier(Modifier::BOLD),
+        ),
+    }
 }
 
 fn history_points(values: &[f64]) -> Vec<(f64, f64)> {
@@ -251,6 +268,17 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
 
     match &app.snapshot {
         Some(snap) => {
+            if let Some(hog) = snap.top_ram_hog() {
+                let pct = hog.ram_percent(snap.mem_total);
+                if let Some(style) = hog_style(hog.hog_level(snap.mem_total), app) {
+                    spans.push(Span::styled(
+                        format!(" HOG: {} ({pct:.1}% RAM) ", util::truncate(&hog.name, 14)),
+                        style,
+                    ));
+                    spans.push(Span::raw(" "));
+                }
+            }
+
             spans.push(Span::styled(
                 format!("{} ({}) ", snap.host, snap.os),
                 app.theme.dim_style(),
@@ -391,6 +419,7 @@ fn render_metrics(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn render_processes(frame: &mut Frame, app: &mut App, area: Rect) {
+    let mem_total = app.snapshot.as_ref().map(|s| s.mem_total).unwrap_or(0);
     let rows_vec = app.visible_processes();
     let count = rows_vec.len();
     let is_filtering = matches!(app.mode, InputMode::Filter);
@@ -410,11 +439,21 @@ fn render_processes(frame: &mut Frame, app: &mut App, area: Rect) {
         .into_iter()
         .map(|p| {
             let cpu_style = Style::default().fg(app.theme.usage_color(p.cpu));
+            let hog_cell_style = hog_style(p.hog_level(mem_total), app);
+            let name_cell = match hog_cell_style {
+                Some(st) => Cell::from(format!("! {}", util::truncate(&p.name, 34))).style(st),
+                None => Cell::from(util::truncate(&p.name, 36)),
+            };
+            let mem_cell = match hog_cell_style {
+                Some(st) => Cell::from(util::format_bytes(p.memory)).style(st),
+                None => Cell::from(util::format_bytes(p.memory)),
+            };
+
             Row::new([
                 Cell::from(p.pid.to_string()).style(app.theme.dim_style()),
-                Cell::from(util::truncate(&p.name, 36)),
+                name_cell,
                 Cell::from(format!("{:.1}%", p.cpu)).style(cpu_style),
-                Cell::from(util::format_bytes(p.memory)),
+                mem_cell,
                 Cell::from(util::format_duration(p.run_time)).style(app.theme.dim_style()),
                 Cell::from(p.status),
             ])
@@ -533,6 +572,7 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
                 },
                 app,
             ));
+            spans.extend(key_hint("h", "hog", app));
             spans.extend(key_hint("Del", "kill", app));
             spans.extend(key_hint("r", "refresh", app));
             spans.extend(key_hint("+/-", "rate", app));

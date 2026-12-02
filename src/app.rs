@@ -7,7 +7,7 @@ use ratatui::widgets::TableState;
 
 use crate::event::Event;
 use crate::history::{RingBuf, HISTORY_LEN};
-use crate::model::{Command, ProcessInfo, SortKey, Snapshot};
+use crate::model::{Command, ProcessInfo, SortKey, Snapshot, RAM_WARN_PCT};
 use crate::theme::Theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +132,49 @@ impl App {
         list.get(idx).cloned()
     }
 
+    pub fn jump_to_hog(&mut self) {
+        let Some(snap) = &self.snapshot else {
+            self.status_msg = Some("No process snapshot yet".to_string());
+            return;
+        };
+
+        let Some(hog) = snap.top_ram_hog() else {
+            self.status_msg = Some(format!("No RAM hog >= {RAM_WARN_PCT:.0}% of total RAM"));
+            return;
+        };
+
+        let hog_pid = hog.pid;
+        let hog_name = hog.name.clone();
+        let hog_pct = hog.ram_percent(snap.mem_total);
+
+        if self.view_mode != ViewMode::Normal {
+            self.view_mode = ViewMode::Normal;
+        }
+
+        let list = self.visible_processes();
+        if let Some(pos) = list.iter().position(|p| p.pid == hog_pid) {
+            self.selected_pid = Some(hog_pid);
+            self.table_state.select(Some(pos));
+            self.status_msg = Some(format!(
+                "Jumped to RAM hog: {hog_name} (PID {hog_pid}, {hog_pct:.1}% RAM)"
+            ));
+        } else if !self.filter.is_empty() {
+            self.filter.clear();
+            let cleared_list = self.visible_processes();
+            if let Some(pos) = cleared_list.iter().position(|p| p.pid == hog_pid) {
+                self.selected_pid = Some(hog_pid);
+                self.table_state.select(Some(pos));
+                self.status_msg = Some(format!(
+                    "Cleared filter & jumped to RAM hog: {hog_name} (PID {hog_pid}, {hog_pct:.1}% RAM)"
+                ));
+            }
+        } else {
+            self.status_msg = Some(format!(
+                "RAM hog detected: {hog_name} (PID {hog_pid}, {hog_pct:.1}% RAM)"
+            ));
+        }
+    }
+
     fn handle_key(&mut self, key: KeyEvent) {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             self.should_quit = true;
@@ -190,6 +233,7 @@ impl App {
     fn handle_normal_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Char('h') => self.jump_to_hog(),
             KeyCode::Char('g') => {
                 self.view_mode = match self.view_mode {
                     ViewMode::Normal => ViewMode::Graph,

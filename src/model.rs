@@ -2,6 +2,16 @@
 
 use crate::util;
 
+pub const RAM_WARN_PCT: f64 = 20.0;
+pub const RAM_HOG_PCT: f64 = 40.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HogLevel {
+    Normal,
+    Warning,
+    Critical,
+}
+
 #[derive(Debug, Clone)]
 pub struct ProcessInfo {
     pub pid: u32,
@@ -13,6 +23,27 @@ pub struct ProcessInfo {
     pub status: String,
     /// Seconds since the process started.
     pub run_time: u64,
+}
+
+impl ProcessInfo {
+    pub fn ram_percent(&self, mem_total: u64) -> f64 {
+        if mem_total == 0 {
+            0.0
+        } else {
+            (self.memory as f64 / mem_total as f64) * 100.0
+        }
+    }
+
+    pub fn hog_level(&self, mem_total: u64) -> HogLevel {
+        let pct = self.ram_percent(mem_total);
+        if pct >= RAM_HOG_PCT {
+            HogLevel::Critical
+        } else if pct >= RAM_WARN_PCT {
+            HogLevel::Warning
+        } else {
+            HogLevel::Normal
+        }
+    }
 }
 
 /// Everything the collector reads in one sampling pass.
@@ -35,6 +66,19 @@ pub struct Snapshot {
 impl Snapshot {
     pub fn mem_percent(&self) -> f32 {
         util::percent(self.mem_used, self.mem_total)
+    }
+
+    pub fn top_ram_hog(&self) -> Option<&ProcessInfo> {
+        if self.mem_total == 0 {
+            return None;
+        }
+        self.processes
+            .iter()
+            .filter(|p| p.ram_percent(self.mem_total) >= RAM_WARN_PCT)
+            .max_by(|a, b| {
+                a.ram_percent(self.mem_total)
+                    .total_cmp(&b.ram_percent(self.mem_total))
+            })
     }
 }
 
