@@ -21,6 +21,7 @@ pub enum InputMode {
 pub enum ViewMode {
     Normal,
     Graph,
+    Hog,
 }
 
 pub struct App {
@@ -139,7 +140,7 @@ impl App {
         };
 
         let Some(hog) = snap.top_ram_hog() else {
-            self.status_msg = Some(format!("No RAM hog >= {RAM_WARN_PCT:.0}% of total RAM"));
+            self.status_msg = Some(format!("No RAM hog greater than or equal to {RAM_WARN_PCT:.0}% of total RAM"));
             return;
         };
 
@@ -234,14 +235,24 @@ impl App {
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
             KeyCode::Char('h') => self.jump_to_hog(),
-            KeyCode::Char('g') => {
+            KeyCode::Char('H') | KeyCode::Char('v') => {
                 self.view_mode = match self.view_mode {
-                    ViewMode::Normal => ViewMode::Graph,
-                    ViewMode::Graph => ViewMode::Normal,
+                    ViewMode::Hog => ViewMode::Normal,
+                    _ => ViewMode::Hog,
                 };
                 self.status_msg = Some(match self.view_mode {
-                    ViewMode::Normal => "Switched to normal table view".to_string(),
+                    ViewMode::Hog => "Switched to RAM hog spotlight view".to_string(),
+                    _ => "Switched to normal table view".to_string(),
+                });
+            }
+            KeyCode::Char('g') => {
+                self.view_mode = match self.view_mode {
+                    ViewMode::Graph => ViewMode::Normal,
+                    _ => ViewMode::Graph,
+                };
+                self.status_msg = Some(match self.view_mode {
                     ViewMode::Graph => "Switched to graphical view".to_string(),
+                    _ => "Switched to normal table view".to_string(),
                 });
             }
             KeyCode::Char('p') => {

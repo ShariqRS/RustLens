@@ -51,6 +51,20 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             render_top_cpu_bars(frame, app, chunks[2]);
             render_footer(frame, app, chunks[3]);
         }
+        ViewMode::Hog => {
+            let chunks = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Length(3),
+                    Constraint::Min(10),
+                    Constraint::Length(3),
+                ])
+                .split(area);
+
+            render_header(frame, app, chunks[0]);
+            render_hog_view(frame, app, chunks[1]);
+            render_footer(frame, app, chunks[2]);
+        }
     }
 
     if let InputMode::ConfirmKill { pid } = app.mode {
@@ -91,6 +105,131 @@ fn history_points(values: &[f64]) -> Vec<(f64, f64)> {
         .enumerate()
         .map(|(i, v)| (i as f64, v.clamp(0.0, 100.0)))
         .collect()
+}
+
+fn render_hog_view(frame: &mut Frame, app: &App, area: Rect) {
+    let Some(snap) = &app.snapshot else {
+        let block = rounded_block(
+            Line::from(Span::styled(" RAM Hog Spotlight ", app.theme.accent_style())),
+            app.theme.border_style(),
+        );
+        frame.render_widget(
+            Paragraph::new("  Waiting for initial process snapshot...").block(block),
+            area,
+        );
+        return;
+    };
+
+    let Some(target) = snap.spotlight_ram_process() else {
+        let block = rounded_block(
+            Line::from(Span::styled(" RAM Hog Spotlight ", app.theme.accent_style())),
+            app.theme.border_style(),
+        );
+        frame.render_widget(
+            Paragraph::new("  No processes available.").block(block),
+            area,
+        );
+        return;
+    };
+
+    let level = target.hog_level(snap.mem_total);
+    let ram_pct = target.ram_percent(snap.mem_total);
+    let cpu_pct = target.cpu.clamp(0.0, 100.0);
+    let parent_str = snap.parent_label(target);
+
+    let accent = match hog_style(level, app) {
+        Some(st) => st,
+        None => app.theme.accent_style().add_modifier(Modifier::BOLD),
+    };
+
+    let status_tag = match level {
+        HogLevel::Critical => " CRITICAL HOG (greater than or equal to 40% RAM) ",
+        HogLevel::Warning => " RAM WARNING (greater than or equal to 20% RAM) ",
+        HogLevel::Normal => " TOP RAM (BELOW 20% THRESHOLD) ",
+    };
+
+    let outer = rounded_block(
+        Line::from(vec![
+            Span::styled(" RAM Hog Spotlight ", accent),
+            Span::styled(status_tag, accent),
+        ]),
+        accent,
+    );
+    let inner = outer.inner(area);
+    frame.render_widget(outer, area);
+
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .margin(1)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Length(3),
+            Constraint::Length(3),
+            Constraint::Length(2),
+            Constraint::Min(1),
+        ])
+        .split(inner);
+
+    let name_line = Line::from(vec![
+        Span::styled(
+            format!("  {} ", util::truncate(&target.name, 48)),
+            Style::default()
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+                .patch(accent),
+        ),
+        Span::styled(format!("(PID {})", target.pid), app.theme.dim_style()),
+    ]);
+    frame.render_widget(Paragraph::new(name_line), rows[0]);
+
+    let ram_gauge = Gauge::default()
+        .block(rounded_block(
+            Line::from(vec![
+                Span::styled(" RAM Share ", accent),
+                Span::raw(format!(
+                    "{ram_pct:.1}%  ({})",
+                    util::format_bytes(target.memory)
+                )),
+            ]),
+            app.theme.border_style(),
+        ))
+        .gauge_style(accent)
+        .ratio((ram_pct.clamp(0.0, 100.0)) / 100.0);
+    frame.render_widget(ram_gauge, rows[1]);
+
+    let cpu_color = app.theme.usage_color(cpu_pct);
+    let cpu_gauge = Gauge::default()
+        .block(rounded_block(
+            Line::from(vec![
+                Span::styled(
+                    " CPU Usage ",
+                    Style::default().fg(cpu_color).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(format!("{cpu_pct:.1}%")),
+            ]),
+            app.theme.border_style(),
+        ))
+        .gauge_style(Style::default().fg(cpu_color))
+        .ratio(f64::from(cpu_pct) / 100.0);
+    frame.render_widget(cpu_gauge, rows[2]);
+
+    let meta_line = Line::from(vec![
+        Span::styled("  Parent: ", app.theme.dim_style()),
+        Span::styled(
+            parent_str,
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("   │   Uptime: {}", util::format_duration(target.run_time)),
+            app.theme.dim_style(),
+        ),
+    ]);
+    frame.render_widget(Paragraph::new(meta_line), rows[3]);
+
+    let hint_line = Line::from(Span::styled(
+        "  Press H or v to return to Normal view  ·  h jumps to hog in table",
+        app.theme.dim_style(),
+    ));
+    frame.render_widget(Paragraph::new(hint_line), rows[4]);
 }
 
 fn render_graph_charts(frame: &mut Frame, app: &App, area: Rect) {
@@ -248,12 +387,24 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
         app.theme.accent_style().add_modifier(Modifier::BOLD),
     )];
 
-    if app.view_mode == ViewMode::Graph {
-        spans.push(Span::styled(
-            " GRAPH ",
-            app.theme.accent_style().add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::raw(" "));
+    match app.view_mode {
+        ViewMode::Graph => {
+            spans.push(Span::styled(
+                " GRAPH ",
+                app.theme.accent_style().add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::raw(" "));
+        }
+        ViewMode::Hog => {
+            spans.push(Span::styled(
+                " HOG VIEW ",
+                Style::default()
+                    .fg(app.theme.bad)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::raw(" "));
+        }
+        ViewMode::Normal => {}
     }
 
     if app.frozen {
@@ -587,6 +738,15 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
                 app,
             ));
             spans.extend(key_hint("h", "hog", app));
+            spans.extend(key_hint(
+                "H",
+                if app.view_mode == ViewMode::Hog {
+                    "table"
+                } else {
+                    "spotlight"
+                },
+                app,
+            ));
             spans.extend(key_hint("Del", "kill", app));
             spans.extend(key_hint("r", "refresh", app));
             spans.extend(key_hint("+/-", "rate", app));

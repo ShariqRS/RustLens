@@ -82,11 +82,20 @@ impl Snapshot {
             })
     }
 
+    /// Returns the top RAM hog if above threshold, otherwise the highest-RAM process.
+    pub fn spotlight_ram_process(&self) -> Option<&ProcessInfo> {
+        self.top_ram_hog().or_else(|| {
+            self.processes
+                .iter()
+                .max_by(|a, b| a.memory.cmp(&b.memory))
+        })
+    }
+
     pub fn parent_label(&self, proc_: &ProcessInfo) -> String {
         match proc_.ppid {
             Some(ppid) => {
                 if let Some(parent) = self.processes.iter().find(|p| p.pid == ppid) {
-                    format!("{} ({ppid})", util::truncate(&parent.name, 20))
+                    format!("{} ({ppid})", util::truncate(&parent.name, 24))
                 } else {
                     format!("PID {ppid}")
                 }
