@@ -55,6 +55,7 @@ impl Collector {
 
             processes.push(ProcessInfo {
                 pid: pid.as_u32(),
+                ppid: proc_.parent().map(|p| p.as_u32()),
                 name: proc_.name().to_string_lossy().into_owned(),
                 cpu: (proc_.cpu_usage() / core_count).clamp(0.0, 100.0),
                 memory: proc_.memory(),

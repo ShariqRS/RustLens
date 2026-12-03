@@ -484,6 +484,20 @@ fn render_processes(frame: &mut Frame, app: &mut App, area: Rect) {
         ));
     }
 
+    let parent_info = app.selected_process().and_then(|sel| {
+        app.snapshot
+            .as_ref()
+            .map(|snap| snap.parent_label(&sel))
+    });
+
+    if let Some(parent_str) = parent_info {
+        title_spans.push(Span::raw("│ "));
+        title_spans.push(Span::styled(
+            format!("Parent: {parent_str} "),
+            app.theme.dim_style(),
+        ));
+    }
+
     let border_style = if app.frozen {
         Style::default().fg(app.theme.bad)
     } else if is_filtering {

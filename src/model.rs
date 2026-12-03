@@ -15,6 +15,7 @@ pub enum HogLevel {
 #[derive(Debug, Clone)]
 pub struct ProcessInfo {
     pub pid: u32,
+    pub ppid: Option<u32>,
     pub name: String,
     /// CPU usage normalised to 0..=100 across all cores.
     pub cpu: f32,
@@ -79,6 +80,19 @@ impl Snapshot {
                 a.ram_percent(self.mem_total)
                     .total_cmp(&b.ram_percent(self.mem_total))
             })
+    }
+
+    pub fn parent_label(&self, proc_: &ProcessInfo) -> String {
+        match proc_.ppid {
+            Some(ppid) => {
+                if let Some(parent) = self.processes.iter().find(|p| p.pid == ppid) {
+                    format!("{} ({ppid})", util::truncate(&parent.name, 20))
+                } else {
+                    format!("PID {ppid}")
+                }
+            }
+            None => "none".to_string(),
+        }
     }
 }
 
