@@ -39,7 +39,7 @@ A fast, keyboard-first terminal system monitor built in Rust with `ratatui` and 
    ```
 2. Clone the repository and run in release mode:
    ```bash
-   git clone [https://github.com/](https://github.com/)<your-username>/rtop.git
+   git clone [https://github.com/](https://github.com/)ShariqRS/RustLenss.git
    cd rtop
    cargo run --release
    ```
@@ -52,7 +52,7 @@ A fast, keyboard-first terminal system monitor built in Rust with `ratatui` and 
    ```
 2. Clone the repository and launch in Windows Terminal or PowerShell:
    ```powershell
-   git clone [https://github.com/](https://github.com/)<your-username>/rtop.git
+   git clone [https://github.com/](https://github.com/)ShariqRS/RustLens.git
    cd rtop
    cargo run --release
    ```
