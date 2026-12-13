@@ -20,7 +20,7 @@ impl<T> RingBuf<T> {
         if self.cap == 0 {
             return;
         }
-        while self.buf.len() >= self.cap {
+        if self.buf.len() >= self.cap {
             self.buf.pop_front();
         }
         self.buf.push_back(value);
@@ -30,20 +30,16 @@ impl<T> RingBuf<T> {
         self.buf.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.buf.is_empty()
-    }
-
-    pub fn iter(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator<Item = &T> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = &T> + '_ {
         self.buf.iter()
     }
-}
 
-impl<T: Copy> RingBuf<T> {
-    pub fn to_vec(&self) -> Vec<T> {
-        self.buf.iter().copied().collect()
+    pub fn last(&self) -> Option<&T> {
+        self.buf.back()
+    }
+
+    /// The newest `n` items, oldest first.
+    pub fn tail(&self, n: usize) -> impl Iterator<Item = &T> + '_ {
+        self.buf.iter().skip(self.buf.len().saturating_sub(n))
     }
 }
-
