@@ -1,7 +1,12 @@
 [package]
-name = "rtop"
+name = "abyss-watcher"
 version = "0.2.0"
 edition = "2021"
+description = "Terminal-based system monitor built with Rust and ratatui"
+license = "MIT"
+repository = "https://github.com/ShariqRS/RustLens"
+readme = "README.md"
+keywords = ["cli", "tui", "system-monitor", "linux", "ratatui"]
 
 [[bin]]
 name = "rtop"
@@ -17,3 +22,8 @@ sysinfo = "0.40"
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"
 ar = "x86_64-w64-mingw32-ar"
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.tar.gz"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
